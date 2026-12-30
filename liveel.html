@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ميزان الماء الإلكتروني - BLE</title>
+<style>
+  body { font-family: Arial, sans-serif; background: #0f172a; color: #f8fafc; text-align: center; padding: 20px; }
+  .card { background: #1e293b; border-radius: 12px; padding: 20px; max-width: 400px; margin: 20px auto; box-shadow: 0 4px 15px rgba(0,0,0,0.4); }
+  button { background: #2563eb; color: #fff; border: none; padding: 12px 24px; font-size: 16px; border-radius: 8px; cursor: pointer; }
+  button:hover { background: #1d4ed8; }
+  .val { font-size: 36px; font-weight: bold; color: #38bdf8; margin: 5px 0; direction: ltr; }
+  .status { font-size: 18px; padding: 8px; border-radius: 6px; margin-top: 15px; font-weight: bold; }
+  .level-ok { background: #166534; color: #bbf7d0; }
+  .level-no { background: #7f1d1d; color: #fecaca; }
+  .bubble-box { width: 160px; height: 160px; border: 3px solid #64748b; border-radius: 50%; margin: 20px auto; position: relative; background: #0f172a; }
+  .bubble-cross { position: absolute; top: 50%; left: 50%; width: 24px; height: 24px; border: 2px dashed #475569; border-radius: 50%; transform: translate(-50%, -50%); }
+  .bubble { width: 20px; height: 20px; background: #22c55e; border-radius: 50%; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); transition: all 0.08s linear; }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <h2>ميزان الماء الإلكتروني (BLE)</h2>
+  <button id="btnConnect">اتصال بـ nRF51822</button>
+  <p id="connState" style="color:#94a3b8;">غير متصل</p>
+
+  <div class="bubble-box">
+    <div class="bubble-cross"></div>
+    <div id="bubble" class="bubble"></div>
+  </div>
+
+  <div>محور X (Roll)</div>
+  <div id="rollVal" class="val">0.0°</div>
+
+  <div>محور Y (Pitch)</div>
+  <div id="pitchVal" class="val">0.0°</div>
+
+  <div id="modeVal" style="color:#cbd5e1; margin-top:10px;">الوضع: --</div>
+  <div id="levelBadge" class="status level-no">بانتظار البيانات...</div>
+</div>
+
+<script>
+  const NUS_SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+  const NUS_TX      = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // Receive from nRF51
+
+  let rxBuffer = '';
+  const decoder = new TextDecoder('utf-8');
+
+  document.getElementById('btnConnect').addEventListener('click', async () => {
+    try {
+      const device = await navigator.bluetooth.requestDevice({
+        filters: [{ services: [NUS_SERVICE] }]
+      });
+      document.getElementById('connState').textContent = 'جاري الاتصال...';
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(NUS_SERVICE);
+      const txChar = await service.getCharacteristic(NUS_TX);
+      await txChar.startNotifications();
+      txChar.addEventListener('characteristicvaluechanged', onData);
+      document.getElementById('connState').textContent = 'متصل: ' + device.name;
+    } catch (err) {
+      document.getElementById('connState').textContent = 'خطأ: ' + err.message;
+    }
+  });
+
+  function onData(event) {
+    rxBuffer += decoder.decode(event.target.value);
+    const lines = rxBuffer.split('\n');
+    rxBuffer = lines.pop(); // Keep incomplete line
+
+    for (const line of lines) {
+      const parts = line.trim().split(',');
+      if (parts.length !== 4) continue;
+      const r = parseFloat(parts[0]);
+      const p = parseFloat(parts[1]);
+      const m = parseInt(parts[2], 10);
+      const l = parseInt(parts[3], 10);
+      if (isNaN(r) || isNaN(p)) continue;
+
+      document.getElementById('rollVal').textContent  = r.toFixed(1) + '°';
+      document.getElementById('pitchVal').textContent = p.toFixed(1) + '°';
+      document.getElementById('modeVal').textContent  = 'الوضع: ' + (m === 0 ? 'أفقي (Flat)' : 'عمودي (Vertical)');
+
+      const badge = document.getElementById('levelBadge');
+      if (l === 1) {
+        badge.textContent = 'مستوٍ تماماً ✓';
+        badge.className = 'status level-ok';
+      } else {
+        badge.textContent = 'غير مستوٍ';
+        badge.className = 'status level-no';
+      }
+
+      // تحريك الفقاعة (حد أقصى ±65px لزاوية ±15°)
+      const dx = Math.max(-65, Math.min(65, (r / 15) * 65));
+      const dy = Math.max(-65, Math.min(65, (p / 15) * 65));
+      const bubble = document.getElementById('bubble');
+      bubble.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+      bubble.style.background = (l === 1) ? '#22c55e' : '#f59e0b';
+    }
+  }
+</script>
+</body>
+</html>
